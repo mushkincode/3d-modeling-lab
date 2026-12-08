@@ -1,0 +1,36 @@
+{
+    "input": {
+        "file_name": "../data/DepthMap_4.dat"
+    },
+    "output": {
+        "file_name": "../out/DepthMap_4.stl",
+        "format": "stl",
+        "image_file": "../out/blinn_phong.bmp"
+    },
+    "reflection_model": {
+        "type": "blinn_phong",
+        "color": [0.85, 0.55, 0.25],
+        "ka": 0.15,
+        "kd": 0.7,
+        "ks": 0.5,
+        "shininess": 40,
+        "specular_color": [1.0, 1.0, 1.0]
+    },
+    "light": {
+        "direction": [-0.8, 0.6, 0.7],
+        "color": [1.0, 1.0, 1.0],
+        "intensity": 1.0,
+        "ambient": [1.0, 1.0, 1.0]
+    },
+    "camera": {
+        "position": [133, -123, 706],
+        "target": [133, 95, 395],
+        "up": [0, 1, 0],
+        "projection": "perspective",
+        "fov": 45,
+        "width": 1024,
+        "height": 768,
+        "background": [0.12, 0.13, 0.15]
+    },
+    "show_window": true
+}

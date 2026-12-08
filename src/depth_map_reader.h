@@ -1,4 +1,4 @@
-// Модуль чтения карты глубины: интерфейс и реализации для разных источников
+// Модуль чтения карты глубины: интерфейс и реализация для файла .dat
 #pragma once
 #include <memory>
 #include <string>
@@ -16,11 +16,5 @@ public:
     bool read(const std::string& path, DepthMap& map) const override;
 };
 
-// .bmp без сжатия, 8/24/32 бита: яркость пикселя (0..255) переводится в double
-class BmpDepthMapReader : public IDepthMapReader {
-public:
-    bool read(const std::string& path, DepthMap& map) const override;
-};
-
-// Выбор реализации по расширению файла
+// Выбор реализации по расширению файла (nullptr - формат не поддерживается)
 std::unique_ptr<IDepthMapReader> createDepthMapReader(const std::string& path);

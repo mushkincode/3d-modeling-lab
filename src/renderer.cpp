@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "mesh_normals.h"
 #include <algorithm>
 #include <cmath>
 #ifdef __APPLE__
@@ -25,29 +26,13 @@ void MeshRenderer::setMesh(const Mesh& m) {
             max_[k] = std::max(max_[k], vertices_[i * 3 + k]);
         }
     }
-    // нормаль точки = сумма векторных произведений рёбер прилегающих полигонов
-    normals_.assign(n * 3, 0.0f);
-    for (size_t t = 0; t < indices_.size(); t += 3) {
-        const float *a = &vertices_[indices_[t] * 3], *b = &vertices_[indices_[t + 1] * 3],
-                    *c = &vertices_[indices_[t + 2] * 3];
-        const float u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]},
-                    v[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
-        const float nrm[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
-                              u[0] * v[1] - u[1] * v[0]};
-        for (int k = 0; k < 3; ++k)
-            for (int j = 0; j < 3; ++j) normals_[indices_[t + k] * 3 + j] += nrm[j];
-    }
+    // нормали вершин - из модуля нормалей (те же, что для расчёта освещения)
+    normals_.resize(n * 3);
+    const std::vector<Vec3> vn = computeVertexNormals(m);
     for (size_t i = 0; i < n; ++i) {
-        float* d = &normals_[i * 3];
-        const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-        if (len > 1e-12f) {
-            d[0] /= len;
-            d[1] /= len;
-            d[2] /= len;
-        } else {
-            d[0] = d[1] = 0;
-            d[2] = 1;
-        }
+        normals_[i * 3] = (float)vn[i].x;
+        normals_[i * 3 + 1] = (float)vn[i].y;
+        normals_[i * 3 + 2] = (float)vn[i].z;
     }
     // цвет по глубине: синий -> голубой -> зелёный -> жёлтый -> красный
     static const float stops[5][3] = {{0.15f, 0.25f, 0.85f},

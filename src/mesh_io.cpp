@@ -1,8 +1,9 @@
 #include "mesh_io.h"
-#include "path_util.h"
 #include <cstdio>
 #include <fstream>
+#include <map>
 #include <sstream>
+#include "mesh_normals.h"
 
 bool AmfWriter::write(const Mesh& m, const std::string& path, const std::string& name) const {
     FILE* f = std::fopen(path.c_str(), "w");
@@ -11,7 +12,7 @@ bool AmfWriter::write(const Mesh& m, const std::string& path, const std::string&
                  "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<amf unit=\"millimeter\" "
                  "version=\"1.1\">\n"
                  "  <metadata type=\"name\">%s</metadata>\n  <metadata "
-                 "type=\"cad\">depthmap2amf (LR3, variant 4)</metadata>\n"
+                 "type=\"cad\">depthmap2mesh (LR4, variant 4)</metadata>\n"
                  "  <object id=\"0\">\n    <metadata type=\"name\">%s</metadata>\n    "
                  "<mesh>\n      <vertices>\n",
                  name.c_str(), name.c_str());
@@ -36,10 +37,9 @@ bool PlyWriter::write(const Mesh& m, const std::string& path, const std::string&
     FILE* f = std::fopen(path.c_str(), "w");
     if (!f) return false;
     std::fprintf(f,
-                 "ply\nformat ascii 1.0\ncomment %s\nelement vertex %zu\nproperty double "
-                 "x\nproperty double y\n"
-                 "property double z\nelement face %zu\nproperty list uchar uint "
-                 "vertex_indices\nend_header\n",
+                 "ply\nformat ascii 1.0\ncomment %s\nelement vertex %zu\nproperty double x\n"
+                 "property double y\nproperty double z\nelement face %zu\n"
+                 "property list uchar uint vertex_indices\nend_header\n",
                  name.c_str(), m.points.size(), m.polygons.size());
     for (const Point& p : m.points) std::fprintf(f, "%.4f %.4f %.4f\n", p.x, p.y, p.z);
     for (const Polygon& t : m.polygons)
@@ -47,7 +47,35 @@ bool PlyWriter::write(const Mesh& m, const std::string& path, const std::string&
     return std::fclose(f) == 0;
 }
 
-// Читаются только теги x, y, z вершин и v1, v2, v3 треугольников
+// В STL у каждого треугольника своя нормаль и свои три вершины (без индексов)
+bool StlWriter::write(const Mesh& m, const std::string& path, const std::string& name) const {
+    FILE* f = std::fopen(path.c_str(), "w");
+    if (!f) return false;
+    std::fprintf(f, "solid %s\n", name.c_str());
+    for (const Polygon& t : m.polygons) {
+        const Vec3 n = normalize(polygonNormal(m, t));
+        std::fprintf(f, "  facet normal %.6f %.6f %.6f\n    outer loop\n", n.x, n.y, n.z);
+        for (uint32_t i : t.v) {
+            const Point& p = m.points[i];
+            std::fprintf(f, "      vertex %.4f %.4f %.4f\n", p.x, p.y, p.z);
+        }
+        std::fputs("    endloop\n  endfacet\n", f);
+    }
+    std::fprintf(f, "endsolid %s\n", name.c_str());
+    return std::fclose(f) == 0;
+}
+
+// В OBJ вершины нумеруются с 1
+bool ObjWriter::write(const Mesh& m, const std::string& path, const std::string& name) const {
+    FILE* f = std::fopen(path.c_str(), "w");
+    if (!f) return false;
+    std::fprintf(f, "# %s\no %s\n", name.c_str(), name.c_str());
+    for (const Point& p : m.points) std::fprintf(f, "v %.4f %.4f %.4f\n", p.x, p.y, p.z);
+    for (const Polygon& t : m.polygons)
+        std::fprintf(f, "f %u %u %u\n", t.v[0] + 1, t.v[1] + 1, t.v[2] + 1);
+    return std::fclose(f) == 0;
+}
+
 bool AmfReader::read(const std::string& path, Mesh& m) const {
     std::ifstream in(path);
     std::stringstream ss;
@@ -88,13 +116,97 @@ bool AmfReader::read(const std::string& path, Mesh& m) const {
     return !m.polygons.empty();
 }
 
-std::unique_ptr<IMeshWriter> createMeshWriter(const std::string& path) {
-    const std::string ext = fileExtension(path);
-    if (ext == "amf") return std::make_unique<AmfWriter>();
-    if (ext == "ply") return std::make_unique<PlyWriter>();
+// проверка индексов полигонов
+static bool validIndices(const Mesh& m) {
+    for (const Polygon& t : m.polygons)
+        for (uint32_t i : t.v)
+            if (i >= m.points.size()) return false;
+    return !m.polygons.empty();
+}
+
+bool PlyReader::read(const std::string& path, Mesh& m) const {
+    std::ifstream in(path);
+    std::string word;
+    size_t vertices = 0, faces = 0;
+    while (in >> word && word != "end_header") {
+        if (word != "element") continue;
+        in >> word;
+        if (word == "vertex")
+            in >> vertices;
+        else if (word == "face")
+            in >> faces;
+    }
+    m.points.resize(vertices);
+    for (Point& p : m.points) in >> p.x >> p.y >> p.z;
+    m.polygons.resize(faces);
+    for (Polygon& t : m.polygons) {
+        int count = 0;
+        in >> count >> t.v[0] >> t.v[1] >> t.v[2];
+        if (count != 3) return false;
+    }
+    return !in.fail() && validIndices(m);
+}
+
+// Одинаковые вершины соседних треугольников объединяются в одну точку
+bool StlReader::read(const std::string& path, Mesh& m) const {
+    std::ifstream in(path);
+    std::map<std::string, uint32_t> index;  // координаты вершины -> номер точки
+    std::string word, x, y, z;
+    Polygon t;
+    int k = 0;
+    while (in >> word) {
+        if (word != "vertex") continue;
+        in >> x >> y >> z;
+        auto it = index.find(x + " " + y + " " + z);
+        if (it == index.end()) {
+            it = index.emplace(x + " " + y + " " + z, (uint32_t)m.points.size()).first;
+            m.points.push_back({std::stod(x), std::stod(y), std::stod(z)});
+        }
+        t.v[k++] = it->second;
+        if (k == 3) {
+            m.polygons.push_back(t);
+            k = 0;
+        }
+    }
+    return k == 0 && validIndices(m);
+}
+
+bool ObjReader::read(const std::string& path, Mesh& m) const {
+    std::ifstream in(path);
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream ss(line);
+        std::string kind;
+        ss >> kind;
+        if (kind == "v") {
+            Point p;
+            ss >> p.x >> p.y >> p.z;
+            m.points.push_back(p);
+        } else if (kind == "f") {
+            Polygon t;
+            for (uint32_t& i : t.v) {
+                std::string item;  // "5", "5/1" или "5/1/2"
+                ss >> item;
+                i = (uint32_t)std::stoul(item) - 1;
+            }
+            m.polygons.push_back(t);
+        }
+    }
+    return validIndices(m);
+}
+
+std::unique_ptr<IMeshWriter> createMeshWriter(const std::string& format) {
+    if (format == "amf") return std::make_unique<AmfWriter>();
+    if (format == "ply") return std::make_unique<PlyWriter>();
+    if (format == "stl") return std::make_unique<StlWriter>();
+    if (format == "obj") return std::make_unique<ObjWriter>();
     return nullptr;
 }
 
-std::unique_ptr<IMeshReader> createMeshReader(const std::string& path) {
-    return fileExtension(path) == "amf" ? std::make_unique<AmfReader>() : nullptr;
+std::unique_ptr<IMeshReader> createMeshReader(const std::string& format) {
+    if (format == "amf") return std::make_unique<AmfReader>();
+    if (format == "ply") return std::make_unique<PlyReader>();
+    if (format == "stl") return std::make_unique<StlReader>();
+    if (format == "obj") return std::make_unique<ObjReader>();
+    return nullptr;
 }
