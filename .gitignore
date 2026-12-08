@@ -1,0 +1,10 @@
+depthmap2amf
+depthmap2mesh
+*.exe
+out/
+*.amf
+*.ply
+*.stl
+*.obj
+*.bmp
+.DS_Store
